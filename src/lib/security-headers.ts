@@ -25,7 +25,8 @@ export function securityHeaders(production: boolean): Record<string, string> {
   };
   // HSTS hanya produksi HTTPS; dev lokal HTTP tidak boleh terkunci.
   if (production) {
-    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+    // Host-only: subdomain standup.* belum terverifikasi HTTPS semua.
+    headers["Strict-Transport-Security"] = "max-age=31536000";
   }
   return headers;
 }

@@ -53,7 +53,7 @@ app.get("*", async ({ path: reqPath }) => {
   }
 });
 
-app.listen(port);
+if (!process.env.STANDUP_NO_LISTEN) app.listen(port);
 
 console.log(`🦊 Elysia 2 server berjalan di port ${port}`);
 
