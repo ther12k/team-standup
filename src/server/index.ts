@@ -1,5 +1,4 @@
 import { Elysia } from "elysia";
-import { cors } from "@elysiajs/cors";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
@@ -17,15 +16,17 @@ import { workspaceRoutes } from "./routes/workspace";
 import { userRoutes } from "./routes/users";
 import { shareRoutes } from "./routes/shares";
 import { liveRoutes } from "./routes/live";
+import { securityHeaders } from "@/lib/security-headers";
 
 const port = Number(process.env.PORT || (process.env.NODE_ENV === "production" ? 3000 : 3003));
 const distDir = path.resolve(process.cwd(), "dist");
 
+// Tanpa plugin CORS: aplikasi same-origin (dev lewat proxy Vite), jadi
+// tidak ada Access-Control-Allow-Origin untuk origin lain.
 export const app = new Elysia()
-  .use(cors({
-    origin: true,
-    credentials: true,
-  }))
+  .onRequest(({ set }) => {
+    Object.assign(set.headers, securityHeaders(process.env.NODE_ENV === "production"));
+  })
   .use(healthRoutes)
   .use(authRoutes)
   .use(workspaceRoutes)
@@ -52,7 +53,7 @@ app.get("*", async ({ path: reqPath }) => {
   }
 });
 
-app.listen(port);
+if (!process.env.STANDUP_NO_LISTEN) app.listen(port);
 
 console.log(`🦊 Elysia 2 server berjalan di port ${port}`);
 

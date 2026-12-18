@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { workspace } from "@/db/schema";
 import type { AppState, TaskStatus } from "@/lib/types";
+import { nextResetRevision, readonlyWorkspaceResult } from "@/lib/workspace-read";
 import { isValidISODate } from "@/lib/date";
 import baseSeedJson from "@/lib/seed-base.json";
 import divisionSeedJson from "@/lib/seed-divisions.json";
@@ -182,8 +183,14 @@ export async function getWorkspace(): Promise<{ state: AppState; revision: numbe
     // gabungkan seed (referensi) tanpa menaikkan revisi.
     if (!row.state.divisionReports?.length) {
       const merged = { ...row.state, divisionReports: DIVISION_SEED };
-      await db.update(workspace).set({ state: merged }).where(eq(workspace.id, WORKSPACE_ID));
-      return { state: merged, revision: row.revision };
+      // Update bersyarat revisi: simpanan bersamaan yang menaikkan revisi
+      // tidak boleh ditimpa snapshot lama ini.
+      const updated = await db.update(workspace).set({ state: merged })
+        .where(and(eq(workspace.id, WORKSPACE_ID), eq(workspace.revision, row.revision)))
+        .returning({ id: workspace.id });
+      if (updated.length) return { state: merged, revision: row.revision };
+      const [fresh] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
+      if (fresh) return { state: fresh.state, revision: fresh.revision };
     }
     return { state: row.state, revision: row.revision };
   }
@@ -195,15 +202,50 @@ export async function getWorkspace(): Promise<{ state: AppState; revision: numbe
   return created ? { state: created.state, revision: created.revision } : { state: seeded, revision: 1 };
 }
 
+/**
+ * Baca workspace untuk token read-only: SELECT murni tanpa bootstrap,
+ * materialisasi, atau DDL — scope read-only bebas mutasi. Inisialisasi
+ * pertama tetap lewat jalur berwenang (sesi/full) getWorkspace().
+ */
+function isUndefinedTable(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
+    if ((current as { code?: unknown }).code === "42P01") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+export async function getWorkspaceReadOnly(): Promise<{ state: AppState; revision: number }> {
+  let row;
+  try {
+    [row] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
+  } catch (error) {
+    // Cold start: tabel belum dibuat jalur berwenang — jelas 503, bukan 500,
+    // dan jalur read-only tetap tidak membuat tabel sendiri.
+    if (isUndefinedTable(error)) throw new WorkspaceError("Workspace belum diinisialisasi.", 503);
+    throw error;
+  }
+  const result = readonlyWorkspaceResult(row);
+  if (!result.ok) throw new WorkspaceError(result.error, result.status);
+  return { state: result.state, revision: result.revision };
+}
+
 /** Kembalikan workspace ke data contoh (tombol "Muat ulang data contoh"). */
 export async function resetWorkspace(): Promise<{ state: AppState; revision: number }> {
   await ensureCoreTables();
   const seeded: AppState = { ...BASE_SEED, divisionReports: DIVISION_SEED };
-  return db.transaction(async (tx) => {
-    await tx.delete(workspace).where(eq(workspace.id, WORKSPACE_ID));
-    await tx.insert(workspace).values({ id: WORKSPACE_ID, revision: 1, state: seeded });
-    return { state: seeded, revision: 1 };
-  });
+  // Upsert atomik tanpa delete: identitas baris dipertahankan dan revisi
+  // naik dari baris aktif, jadi reset bersamaan terserialisasi pada kunci
+  // baris yang sama dan tidak pernah mengulang revisi lama.
+  const [row] = await db.insert(workspace)
+    .values({ id: WORKSPACE_ID, revision: nextResetRevision(undefined), state: seeded })
+    .onConflictDoUpdate({
+      target: workspace.id,
+      set: { state: seeded, revision: sql`${workspace.revision} + 1`, updatedAt: new Date() },
+    })
+    .returning({ revision: workspace.revision });
+  return { state: seeded, revision: row.revision };
 }
 
 export async function saveWorkspace(input: { state: unknown; baseRevision: number }): Promise<{ state: AppState; revision: number }> {
@@ -220,8 +262,13 @@ export async function saveWorkspace(input: { state: unknown; baseRevision: numbe
     if (!row) {
       if (input.baseRevision !== 0) throw new WorkspaceError("Workspace belum ada di server. Muat ulang halaman dulu.", 409);
       const inserted = { id: WORKSPACE_ID, revision: 1, state: withDivisions };
-      await tx.insert(workspace).values(inserted).onConflictDoNothing();
-      return { state: inserted.state, revision: inserted.revision };
+      const written = await tx.insert(workspace).values(inserted)
+        .onConflictDoNothing().returning({ revision: workspace.revision });
+      // Inisialisasi bersamaan yang kalah tidak boleh mengaku tersimpan.
+      if (!written.length) {
+        throw new WorkspaceError("Workspace baru saja dibuat perangkat lain. Muat ulang halaman dulu.", 409);
+      }
+      return { state: inserted.state, revision: written[0].revision };
     }
     if (row.revision !== input.baseRevision) {
       throw new WorkspaceError("Ada perubahan dari perangkat lain. Data dimuat ulang dari server.", 409);
