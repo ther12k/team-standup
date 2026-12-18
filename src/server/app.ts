@@ -1,6 +1,6 @@
 import { Elysia } from "elysia";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import dotenv from "dotenv";
 
@@ -19,7 +19,6 @@ import { shareRoutes } from "./routes/shares";
 import { liveRoutes } from "./routes/live";
 import { securityHeaders } from "@/lib/security-headers";
 
-const port = Number(process.env.PORT || (process.env.NODE_ENV === "production" ? 3000 : 3003));
 const distDir = process.env.STANDUP_DIST_DIR ? path.resolve(process.env.STANDUP_DIST_DIR) : path.resolve(process.cwd(), "dist");
 
 // Tanpa plugin CORS: aplikasi same-origin (dev lewat proxy Vite), jadi
@@ -46,27 +45,37 @@ const MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".webp": "image/webp",
 };
 
 async function serveFile(filePath: string): Promise<Response | undefined> {
   try {
-    const body = await readFile(filePath);
-    const type = MIME[path.extname(filePath)] ?? "application/octet-stream";
+    // Containment filesystem, bukan string: symlink keluar dist ditolak.
+    const [root, real] = await Promise.all([realpath(distDir), realpath(filePath)]);
+    if (real !== root && !real.startsWith(root + path.sep)) return undefined;
+    if (!(await stat(real)).isFile()) return undefined;
+    const body = await readFile(real);
+    const type = MIME[path.extname(real)] ?? "application/octet-stream";
     return new Response(body, { headers: { "Content-Type": type } });
   } catch {
     return undefined;
   }
 }
 
-app.get("*", async ({ path: reqPath }) => {
-  if (reqPath.startsWith("/api/")) return;
+app.get("*", async ({ path: reqPath, set }) => {
+  if (reqPath.startsWith("/api/")) { set.status = 404; return { error: "Not found" }; }
   const targetPath = reqPath === "/" ? "index.html" : reqPath.slice(1);
-  // Cegah path traversal keluar distDir
   const resolved = path.resolve(distDir, targetPath);
   if (resolved.startsWith(distDir + path.sep)) {
     const asset = await serveFile(resolved);
     if (asset) return asset;
   }
+  // Asset hilang = 404 jujur; fallback HTML hanya navigasi SPA tanpa ekstensi.
+  if (path.extname(reqPath)) { set.status = 404; return "Not found"; }
   return serveFile(path.join(distDir, "index.html"));
 });
 

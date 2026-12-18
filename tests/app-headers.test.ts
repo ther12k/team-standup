@@ -52,3 +52,14 @@ test("OPTIONS origin asing: tanpa ACAO/ACAC", async () => {
   assert.equal(res.headers.get("access-control-allow-origin"), null);
   assert.equal(res.headers.get("access-control-allow-credentials"), null);
 });
+
+test("asset hilang 404, bukan HTML 200", async () => {
+  const res = await app.handle(new Request("http://localhost/assets/tidak-ada.js"));
+  assert.equal(res.status, 404);
+  assertHeaders(res);
+});
+
+test("traversal keluar dist ditolak", async () => {
+  const res = await app.handle(new Request("http://localhost/%2e%2e/package.json"));
+  assert.notEqual(res.status, 200);
+});
