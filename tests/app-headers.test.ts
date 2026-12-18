@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.NODE_ENV = "production";
-process.env.STANDUP_NO_LISTEN = "1";
+process.env.STANDUP_DIST_DIR = "tests/fixtures/dist";
 process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
 
-const { app } = await import("../src/server/index");
+const { app } = await import("../src/server/app");
 
 function assertHeaders(res: Response) {
   assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'self'/);
@@ -20,6 +20,16 @@ test("SPA deep link: header keamanan, tanpa CORS", async () => {
   const res = await app.handle(new Request("http://localhost/laporan/abc", {
     headers: { origin: "https://evil.example" },
   }));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+  assert.match(await res.text(), /id="root"/);
+  assertHeaders(res);
+});
+
+test("static asset JS: MIME tepat + header", async () => {
+  const res = await app.handle(new Request("http://localhost/assets/app.js"));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /javascript/);
   assertHeaders(res);
 });
 
