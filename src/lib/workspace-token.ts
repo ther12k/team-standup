@@ -5,7 +5,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
  * - "full": WORKSPACE_ACCESS_TOKEN (baca + tulis, perilaku lama).
  * - "readonly": WORKSPACE_READONLY_TOKEN (hanya GET workspace; PUT/reset
  *   ditolak server). Dipakai service account/MCP yang hanya perlu membaca.
- * Kedua token harus berbeda; bila sama, scope "full" menang (atur berbeda).
+ * Kedua token harus berbeda; bila sama, keduanya ditolak (fail-closed)
+ * supaya kredensial read-only tidak diam-diam menjadi full.
  */
 export type WorkspaceTokenScope = "full" | "readonly";
 
@@ -23,7 +24,10 @@ export function resolveWorkspaceTokenScope(
   authHeader: string | undefined,
   env: Record<string, string | undefined> = process.env,
 ): WorkspaceTokenScope | null {
-  if (bearerMatches(authHeader, env.WORKSPACE_ACCESS_TOKEN)) return "full";
-  if (bearerMatches(authHeader, env.WORKSPACE_READONLY_TOKEN)) return "readonly";
+  const full = env.WORKSPACE_ACCESS_TOKEN;
+  const readonly = env.WORKSPACE_READONLY_TOKEN;
+  if (full && readonly && full === readonly) return null;
+  if (bearerMatches(authHeader, full)) return "full";
+  if (bearerMatches(authHeader, readonly)) return "readonly";
   return null;
 }

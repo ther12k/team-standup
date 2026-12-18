@@ -33,3 +33,8 @@ test("hanya readonly diatur: token full lama tidak berlaku", () => {
     null,
   );
 });
+
+test("kedua token sama → ditolak semua (fail-closed)", () => {
+  const same = { WORKSPACE_ACCESS_TOKEN: "sama", WORKSPACE_READONLY_TOKEN: "sama" };
+  assert.equal(resolveWorkspaceTokenScope("Bearer sama", same), null);
+});
