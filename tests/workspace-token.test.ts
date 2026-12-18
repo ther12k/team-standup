@@ -38,3 +38,17 @@ test("kedua token sama → ditolak semua (fail-closed)", () => {
   const same = { WORKSPACE_ACCESS_TOKEN: "sama", WORKSPACE_READONLY_TOKEN: "sama" };
   assert.equal(resolveWorkspaceTokenScope("Bearer sama", same), null);
 });
+
+import { decideWorkspaceAccess } from "../src/lib/workspace-token";
+
+test("bearer readonly sah + cookie → jalur token readonly (tanpa sesi)", () => {
+  assert.deepEqual(decideWorkspaceAccess(true, "Bearer token-ro", env),
+    { kind: "token", scope: "readonly" });
+});
+
+test("bearer tidak sah + cookie → jalur sesi; tanpa cookie → tolak", () => {
+  assert.deepEqual(decideWorkspaceAccess(true, "Bearer basi", env), { kind: "session" });
+  assert.deepEqual(decideWorkspaceAccess(false, "Bearer basi", env), { kind: "reject" });
+  assert.deepEqual(decideWorkspaceAccess(false, undefined, env), { kind: "reject" });
+  assert.deepEqual(decideWorkspaceAccess(true, undefined, env), { kind: "session" });
+});

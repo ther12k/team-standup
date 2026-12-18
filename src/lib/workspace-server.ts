@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { workspace } from "@/db/schema";
 import type { AppState, TaskStatus } from "@/lib/types";
-import { readonlyWorkspaceResult } from "@/lib/workspace-read";
+import { nextResetRevision, readonlyWorkspaceResult } from "@/lib/workspace-read";
 import { isValidISODate } from "@/lib/date";
 import baseSeedJson from "@/lib/seed-base.json";
 import divisionSeedJson from "@/lib/seed-divisions.json";
@@ -207,8 +207,25 @@ export async function getWorkspace(): Promise<{ state: AppState; revision: numbe
  * materialisasi, atau DDL — scope read-only bebas mutasi. Inisialisasi
  * pertama tetap lewat jalur berwenang (sesi/full) getWorkspace().
  */
+function isUndefinedTable(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth++) {
+    if ((current as { code?: unknown }).code === "42P01") return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 export async function getWorkspaceReadOnly(): Promise<{ state: AppState; revision: number }> {
-  const [row] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
+  let row;
+  try {
+    [row] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
+  } catch (error) {
+    // Cold start: tabel belum dibuat jalur berwenang — jelas 503, bukan 500,
+    // dan jalur read-only tetap tidak membuat tabel sendiri.
+    if (isUndefinedTable(error)) throw new WorkspaceError("Workspace belum diinisialisasi.", 503);
+    throw error;
+  }
   const result = readonlyWorkspaceResult(row);
   if (!result.ok) throw new WorkspaceError(result.error, result.status);
   return { state: result.state, revision: result.revision };
@@ -219,9 +236,12 @@ export async function resetWorkspace(): Promise<{ state: AppState; revision: num
   await ensureCoreTables();
   const seeded: AppState = { ...BASE_SEED, divisionReports: DIVISION_SEED };
   return db.transaction(async (tx) => {
+    const [row] = await tx.select({ revision: workspace.revision }).from(workspace)
+      .where(eq(workspace.id, WORKSPACE_ID)).limit(1).for("update");
+    const revision = nextResetRevision(row);
     await tx.delete(workspace).where(eq(workspace.id, WORKSPACE_ID));
-    await tx.insert(workspace).values({ id: WORKSPACE_ID, revision: 1, state: seeded });
-    return { state: seeded, revision: 1 };
+    await tx.insert(workspace).values({ id: WORKSPACE_ID, revision, state: seeded });
+    return { state: seeded, revision };
   });
 }
 

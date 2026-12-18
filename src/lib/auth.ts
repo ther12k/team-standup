@@ -4,7 +4,7 @@ import { db, pool } from "@/db";
 import { authSessions, users } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { WorkspaceError } from "@/lib/workspace-server";
-import { resolveWorkspaceTokenScope, type WorkspaceTokenScope } from "@/lib/workspace-token";
+import { decideWorkspaceAccess, type WorkspaceTokenScope } from "@/lib/workspace-token";
 import type { AuthRole, SessionUser } from "@/lib/types";
 
 /**
@@ -104,8 +104,8 @@ export async function destroySession(token: string): Promise<void> {
 
 /** Pengguna sesi cookie saat ini, atau null. Sesi kedaluwarsa/akun nonaktif = null. */
 export async function getSessionUser(token?: string): Promise<SessionUser | null> {
-  await ensureAuthReady();
   if (!token) return null;
+  await ensureAuthReady();
   const [row] = await db
     .select({ session: authSessions, user: users })
     .from(authSessions)
@@ -156,10 +156,12 @@ export interface WorkspaceAccess {
  * WORKSPACE_READONLY_TOKEN (hanya baca; tulis ditolak assertWorkspaceWritable).
  */
 export async function requireWorkspaceAccess(token?: string, authHeader?: string): Promise<WorkspaceAccess> {
-  const user = await getSessionUser(token);
-  if (user) return { user, scope: "full" };
-  const scope = resolveWorkspaceTokenScope(authHeader);
-  if (scope) return { user: null, scope };
+  const decision = decideWorkspaceAccess(Boolean(token), authHeader);
+  if (decision.kind === "token") return { user: null, scope: decision.scope };
+  if (decision.kind === "session") {
+    const user = await getSessionUser(token);
+    if (user) return { user, scope: "full" };
+  }
   throw new AuthError("Sesi berakhir. Silakan masuk kembali.", 401);
 }
 

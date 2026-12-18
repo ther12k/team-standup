@@ -18,3 +18,9 @@ export function readonlyWorkspaceResult(
   }
   return { ok: true, state: row.state, revision: row.revision };
 }
+
+/** Revisi setelah reset: monotonik naik, tidak pernah ulang dari 1 bila
+ * baris lama ada — snapshot pra-reset tidak bisa menyamar sebagai versi sama. */
+export function nextResetRevision(row: { revision: number } | undefined): number {
+  return row ? row.revision + 1 : 1;
+}

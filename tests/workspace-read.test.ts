@@ -33,3 +33,11 @@ test("baris normal → state/revisi persis", () => {
     assert.equal(result.revision, 42);
   }
 });
+
+import { nextResetRevision } from "../src/lib/workspace-read";
+
+test("revisi reset monotonik: tidak ulang dari 1", () => {
+  assert.equal(nextResetRevision(undefined), 1);
+  assert.equal(nextResetRevision({ revision: 1 }), 2);
+  assert.equal(nextResetRevision({ revision: 41 }), 42);
+});

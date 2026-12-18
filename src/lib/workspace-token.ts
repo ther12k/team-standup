@@ -31,3 +31,27 @@ export function resolveWorkspaceTokenScope(
   if (bearerMatches(authHeader, readonly)) return "readonly";
   return null;
 }
+
+/**
+ * Keputusan jalur autentikasi workspace (murni):
+ * - Bearer sah (full/readonly) menang atas cookie dan tidak menyentuh
+ *   tabel sesi sama sekali — request read-only bebas operasi menulis auth.
+ * - Bearer tidak sah + cookie ada -> jalur sesi (klien browser lama yang
+ *   menyimpan token basi tetap bisa masuk dengan sesinya).
+ * - Tanpa bearer sah dan tanpa cookie -> tolak.
+ */
+export type WorkspaceAccessDecision =
+  | { kind: "token"; scope: WorkspaceTokenScope }
+  | { kind: "session" }
+  | { kind: "reject" };
+
+export function decideWorkspaceAccess(
+  hasSessionCookie: boolean,
+  authHeader: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): WorkspaceAccessDecision {
+  const scope = resolveWorkspaceTokenScope(authHeader, env);
+  if (scope) return { kind: "token", scope };
+  if (hasSessionCookie) return { kind: "session" };
+  return { kind: "reject" };
+}
