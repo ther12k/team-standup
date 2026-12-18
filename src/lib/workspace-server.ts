@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { workspace } from "@/db/schema";
 import type { AppState, TaskStatus } from "@/lib/types";
@@ -235,14 +235,17 @@ export async function getWorkspaceReadOnly(): Promise<{ state: AppState; revisio
 export async function resetWorkspace(): Promise<{ state: AppState; revision: number }> {
   await ensureCoreTables();
   const seeded: AppState = { ...BASE_SEED, divisionReports: DIVISION_SEED };
-  return db.transaction(async (tx) => {
-    const [row] = await tx.select({ revision: workspace.revision }).from(workspace)
-      .where(eq(workspace.id, WORKSPACE_ID)).limit(1).for("update");
-    const revision = nextResetRevision(row);
-    await tx.delete(workspace).where(eq(workspace.id, WORKSPACE_ID));
-    await tx.insert(workspace).values({ id: WORKSPACE_ID, revision, state: seeded });
-    return { state: seeded, revision };
-  });
+  // Upsert atomik tanpa delete: identitas baris dipertahankan dan revisi
+  // naik dari baris aktif, jadi reset bersamaan terserialisasi pada kunci
+  // baris yang sama dan tidak pernah mengulang revisi lama.
+  const [row] = await db.insert(workspace)
+    .values({ id: WORKSPACE_ID, revision: nextResetRevision(undefined), state: seeded })
+    .onConflictDoUpdate({
+      target: workspace.id,
+      set: { state: seeded, revision: sql`${workspace.revision} + 1`, updatedAt: new Date() },
+    })
+    .returning({ revision: workspace.revision });
+  return { state: seeded, revision: row.revision };
 }
 
 export async function saveWorkspace(input: { state: unknown; baseRevision: number }): Promise<{ state: AppState; revision: number }> {
