@@ -7,6 +7,7 @@ import {
 } from "@/lib/workspace-server";
 import {
   requireWorkspaceAccess,
+  assertWorkspaceWritable,
   assertAdminUser,
   SESSION_COOKIE,
 } from "@/lib/auth";
@@ -33,7 +34,7 @@ export const workspaceRoutes = new Elysia({ prefix: "/api/workspace" })
   .put("/", async ({ body, cookie, headers, set }) => {
     try {
       const token = getSessionToken(cookie[SESSION_COOKIE]?.value);
-      await requireWorkspaceAccess(token, headers.authorization);
+      assertWorkspaceWritable(await requireWorkspaceAccess(token, headers.authorization));
 
       const parsed = body as { state: unknown; baseRevision: number };
       if (!parsed || typeof parsed !== "object" || typeof parsed.baseRevision !== "number") {
@@ -54,7 +55,7 @@ export const workspaceRoutes = new Elysia({ prefix: "/api/workspace" })
   .post("/reset", async ({ cookie, headers, set }) => {
     try {
       const token = getSessionToken(cookie[SESSION_COOKIE]?.value);
-      const user = await requireWorkspaceAccess(token, headers.authorization);
+      const { user } = await requireWorkspaceAccess(token, headers.authorization);
       if (!user) {
         set.status = 403;
         return { error: "Memuat ulang riwayat hanya untuk koordinator yang masuk." };

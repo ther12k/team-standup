@@ -1,9 +1,10 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { authSessions, users } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { WorkspaceError } from "@/lib/workspace-server";
+import { resolveWorkspaceTokenScope, type WorkspaceTokenScope } from "@/lib/workspace-token";
 import type { AuthRole, SessionUser } from "@/lib/types";
 
 /**
@@ -142,22 +143,31 @@ export async function requireAdmin(token?: string): Promise<SessionUser> {
   return user;
 }
 
+export interface WorkspaceAccess {
+  /** Pengguna sesi login, atau null bila akses via token skrip. */
+  user: SessionUser | null;
+  /** Scope token skrip; sesi login selalu "full". */
+  scope: WorkspaceTokenScope;
+}
+
 /**
- * Akses data workspace: sesi login yang sah, atau (untuk skrip/lama) Bearer
- * WORKSPACE_ACCESS_TOKEN bila env itu diatur. Mengembalikan null berautentikasi
- * via token skrip (tanpa identitas pengguna).
+ * Akses data workspace: sesi login yang sah, atau Bearer token skrip bila env
+ * diatur — WORKSPACE_ACCESS_TOKEN (full, perilaku lama) atau
+ * WORKSPACE_READONLY_TOKEN (hanya baca; tulis ditolak assertWorkspaceWritable).
  */
-export async function requireWorkspaceAccess(token?: string, authHeader?: string): Promise<SessionUser | null> {
+export async function requireWorkspaceAccess(token?: string, authHeader?: string): Promise<WorkspaceAccess> {
   const user = await getSessionUser(token);
-  if (user) return user;
-  const expected = process.env.WORKSPACE_ACCESS_TOKEN;
-  if (expected) {
-    const header = authHeader ?? "";
-    const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
-    // Bandingkan digest supaya konstan-waktu seperti verifikasi kunci ruang Live.
-    if (provided && timingSafeEqual(Buffer.from(sha256(provided)), Buffer.from(sha256(expected)))) return null;
-  }
+  if (user) return { user, scope: "full" };
+  const scope = resolveWorkspaceTokenScope(authHeader);
+  if (scope) return { user: null, scope };
   throw new AuthError("Sesi berakhir. Silakan masuk kembali.", 401);
+}
+
+/** Tolak penulisan workspace dari token read-only (ditegakkan server). */
+export function assertWorkspaceWritable(access: WorkspaceAccess): void {
+  if (access.scope === "readonly") {
+    throw new AuthError("Token read-only tidak boleh menulis workspace.", 403);
+  }
 }
 
 /**
