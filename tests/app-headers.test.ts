@@ -63,3 +63,22 @@ test("traversal keluar dist ditolak", async () => {
   const res = await app.handle(new Request("http://localhost/%2e%2e/package.json"));
   assert.notEqual(res.status, 200);
 });
+
+test("symlink asset keluar dist ditolak 404", async () => {
+  const { symlink, rm } = await import("node:fs/promises");
+  const link = "tests/fixtures/spa/assets/escape.js";
+  await rm(link, { force: true });
+  await symlink("../../../../package.json", link);
+  try {
+    const res = await app.handle(new Request("http://localhost/assets/escape.js"));
+    assert.equal(res.status, 404);
+  } finally {
+    await rm(link, { force: true });
+  }
+});
+
+test("/api persis 404 JSON, bukan shell SPA", async () => {
+  const res = await app.handle(new Request("http://localhost/api"));
+  assert.equal(res.status, 404);
+  assert.match(res.headers.get("content-type") ?? "", /json/);
+});

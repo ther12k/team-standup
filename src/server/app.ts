@@ -67,7 +67,7 @@ async function serveFile(filePath: string): Promise<Response | undefined> {
 }
 
 app.get("*", async ({ path: reqPath, set }) => {
-  if (reqPath.startsWith("/api/")) { set.status = 404; return { error: "Not found" }; }
+  if (reqPath === "/api" || reqPath.startsWith("/api/")) { set.status = 404; return { error: "Not found" }; }
   const targetPath = reqPath === "/" ? "index.html" : reqPath.slice(1);
   const resolved = path.resolve(distDir, targetPath);
   if (resolved.startsWith(distDir + path.sep)) {
@@ -76,7 +76,9 @@ app.get("*", async ({ path: reqPath, set }) => {
   }
   // Asset hilang = 404 jujur; fallback HTML hanya navigasi SPA tanpa ekstensi.
   if (path.extname(reqPath)) { set.status = 404; return "Not found"; }
-  return serveFile(path.join(distDir, "index.html"));
+  const shell = await serveFile(path.join(distDir, "index.html"));
+  if (shell) return shell;
+  set.status = 404; return "Not found";
 });
 
 export type App = typeof app;
