@@ -1,6 +1,7 @@
 import { Elysia } from "elysia";
 import {
   getWorkspace,
+  getWorkspaceReadOnly,
   saveWorkspace,
   resetWorkspace,
   WorkspaceError,
@@ -20,8 +21,9 @@ export const workspaceRoutes = new Elysia({ prefix: "/api/workspace" })
   .get("/", async ({ cookie, headers, set }) => {
     try {
       const token = getSessionToken(cookie[SESSION_COOKIE]?.value);
-      await requireWorkspaceAccess(token, headers.authorization);
-      return await getWorkspace();
+      const access = await requireWorkspaceAccess(token, headers.authorization);
+      set.headers["Cache-Control"] = "private, no-store";
+      return access.scope === "readonly" ? await getWorkspaceReadOnly() : await getWorkspace();
     } catch (e) {
       if (e instanceof WorkspaceError) {
         set.status = e.status;

@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { workspace } from "@/db/schema";
 import type { AppState, TaskStatus } from "@/lib/types";
+import { readonlyWorkspaceResult } from "@/lib/workspace-read";
 import { isValidISODate } from "@/lib/date";
 import baseSeedJson from "@/lib/seed-base.json";
 import divisionSeedJson from "@/lib/seed-divisions.json";
@@ -182,8 +183,14 @@ export async function getWorkspace(): Promise<{ state: AppState; revision: numbe
     // gabungkan seed (referensi) tanpa menaikkan revisi.
     if (!row.state.divisionReports?.length) {
       const merged = { ...row.state, divisionReports: DIVISION_SEED };
-      await db.update(workspace).set({ state: merged }).where(eq(workspace.id, WORKSPACE_ID));
-      return { state: merged, revision: row.revision };
+      // Update bersyarat revisi: simpanan bersamaan yang menaikkan revisi
+      // tidak boleh ditimpa snapshot lama ini.
+      const updated = await db.update(workspace).set({ state: merged })
+        .where(and(eq(workspace.id, WORKSPACE_ID), eq(workspace.revision, row.revision)))
+        .returning({ id: workspace.id });
+      if (updated.length) return { state: merged, revision: row.revision };
+      const [fresh] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
+      if (fresh) return { state: fresh.state, revision: fresh.revision };
     }
     return { state: row.state, revision: row.revision };
   }
@@ -193,6 +200,18 @@ export async function getWorkspace(): Promise<{ state: AppState; revision: numbe
   await db.insert(workspace).values({ id: WORKSPACE_ID, revision: 1, state: seeded }).onConflictDoNothing();
   const [created] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
   return created ? { state: created.state, revision: created.revision } : { state: seeded, revision: 1 };
+}
+
+/**
+ * Baca workspace untuk token read-only: SELECT murni tanpa bootstrap,
+ * materialisasi, atau DDL — scope read-only bebas mutasi. Inisialisasi
+ * pertama tetap lewat jalur berwenang (sesi/full) getWorkspace().
+ */
+export async function getWorkspaceReadOnly(): Promise<{ state: AppState; revision: number }> {
+  const [row] = await db.select().from(workspace).where(eq(workspace.id, WORKSPACE_ID)).limit(1);
+  const result = readonlyWorkspaceResult(row);
+  if (!result.ok) throw new WorkspaceError(result.error, result.status);
+  return { state: result.state, revision: result.revision };
 }
 
 /** Kembalikan workspace ke data contoh (tombol "Muat ulang data contoh"). */
