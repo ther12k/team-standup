@@ -43,7 +43,11 @@ DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/team_standup
 STANDUP_ADMIN_USERNAME=admin      # akun koordinator pertama (default: admin)
 STANDUP_ADMIN_PASSWORD=ganti-aya  # tanpa ini: sandi awal "standup123" dan
                                   # admin wajib menggantinya sebelum aksi admin
-WORKSPACE_ACCESS_TOKEN=...        # opsional: akses API skrip via Bearer
+WORKSPACE_ACCESS_TOKEN=...        # opsional: token skrip baca+tulis via Bearer
+WORKSPACE_READONLY_TOKEN=...      # opsional: token skrip hanya-baca
+                                  # GET /api/workspace (service account/MCP);
+                                  # PUT/reset ditolak 403. Atur berbeda dari
+                                  # WORKSPACE_ACCESS_TOKEN.
 ```
 
 Database dan tabel dibuat otomatis saat pertama kali dijalankan. Pada kunjungan pertama, workspace diisi **data contoh** (8 anggota, ±8 minggu riwayat, laporan 4 divisi). Cek kesehatan lewat `/api/health`.
