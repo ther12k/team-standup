@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 process.env.NODE_ENV = "production";
-process.env.STANDUP_DIST_DIR = "tests/fixtures/dist";
+process.env.STANDUP_DIST_DIR = "tests/fixtures/spa";
 process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
 
 const { app } = await import("../src/server/app");
