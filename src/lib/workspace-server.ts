@@ -262,8 +262,13 @@ export async function saveWorkspace(input: { state: unknown; baseRevision: numbe
     if (!row) {
       if (input.baseRevision !== 0) throw new WorkspaceError("Workspace belum ada di server. Muat ulang halaman dulu.", 409);
       const inserted = { id: WORKSPACE_ID, revision: 1, state: withDivisions };
-      await tx.insert(workspace).values(inserted).onConflictDoNothing();
-      return { state: inserted.state, revision: inserted.revision };
+      const written = await tx.insert(workspace).values(inserted)
+        .onConflictDoNothing().returning({ revision: workspace.revision });
+      // Inisialisasi bersamaan yang kalah tidak boleh mengaku tersimpan.
+      if (!written.length) {
+        throw new WorkspaceError("Workspace baru saja dibuat perangkat lain. Muat ulang halaman dulu.", 409);
+      }
+      return { state: inserted.state, revision: written[0].revision };
     }
     if (row.revision !== input.baseRevision) {
       throw new WorkspaceError("Ada perubahan dari perangkat lain. Data dimuat ulang dari server.", 409);

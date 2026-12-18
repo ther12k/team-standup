@@ -41,3 +41,36 @@ test("GET token salah → 401", async () => {
   }));
   assert.equal(res.status, 401);
 });
+
+const { createWorkspaceRoutes } = await import("../src/server/routes/workspace");
+const { WorkspaceError } = await import("../src/lib/workspace-server");
+
+function fixtureRoutes(readOnlyImpl: () => Promise<never> | Promise<{ state: never; revision: number }>) {
+  const calls: string[] = [];
+  const routes = createWorkspaceRoutes({
+    getWorkspace: async () => { calls.push("get"); throw new Error("tidak boleh dipanggil"); },
+    getWorkspaceReadOnly: async () => { calls.push("getReadOnly"); return readOnlyImpl(); },
+    saveWorkspace: async () => { calls.push("save"); throw new Error("tidak boleh dipanggil"); },
+    resetWorkspace: async () => { calls.push("reset"); throw new Error("tidak boleh dipanggil"); },
+  } as never);
+  return { routes, calls };
+}
+
+test("GET read-only sukses: state/revisi persis, no-store, hanya jalur readonly", async () => {
+  const state = { version: 1, members: [], tasks: [], entries: [], imports: [] };
+  const { routes, calls } = fixtureRoutes(async () => ({ state, revision: 9 }) as never);
+  const res = await routes.handle(new Request("http://localhost/api/workspace/", { headers: ro }));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await res.json(), { state, revision: 9 });
+  assert.deepEqual(calls, ["getReadOnly"]);
+});
+
+test("GET read-only cold-start: 503 tanpa bootstrap/jalur tulis", async () => {
+  const { routes, calls } = fixtureRoutes(async () => {
+    throw new WorkspaceError("Workspace belum diinisialisasi.", 503);
+  });
+  const res = await routes.handle(new Request("http://localhost/api/workspace/", { headers: ro }));
+  assert.equal(res.status, 503);
+  assert.deepEqual(calls, ["getReadOnly"]);
+});
